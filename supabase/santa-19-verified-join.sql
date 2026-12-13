@@ -15,6 +15,8 @@ create table if not exists santa_private.join_requests (
 alter table santa_private.join_requests enable row level security;
 revoke all on santa_private.join_requests from public,anon,authenticated,service_role;
 
+create unique index if not exists santa_verified_participant_email_unique on santa_private.email_contacts (game_id,lower(email)) where participant_id is not null and verified_at is not null;
+
 -- A participant email can only be used once per game; an organizer may also play.
 -- Historical contacts are not silently deleted or rewritten.
 create or replace function santa_private.unique_participant_email()
