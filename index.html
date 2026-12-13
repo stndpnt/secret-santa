@@ -288,8 +288,46 @@ function metricsOnly(s){let n=Number(s?.total||0);return `<h3>Готуємося
 function statsBlock(s){return `${metricsOnly(s)}<div class="stat-countdown"><small>До обміну подарунками</small><b>${daysLeft()} дн.</b></div><div class="rule"></div>`}
 function adminEntry(){return get('games',[]).find(g=>g.token===credential)||{role:'admin',token:credential,name:state.name,gift_date:state.gift_date,invites:{}}}
 let bulkOwner='',singleName='',listDraft='',listOpen=false;
+let listFeedback=null;
+const listErrorMessages={missing_email:'Не вказано електронну пошту.',missing_name:'Не вказано ім’я учасника.',invalid_email:'Некоректна електронна адреса.',multiple_people:'Кілька учасників в одному рядку. Введи кожного з нового рядка.',multiple_emails:'Вказано кілька електронних адрес.',duplicate_email:'Ця електронна адреса повторюється у списку.',existing_email:'Учасник із такою поштою вже є у грі.',duplicate_name_list:'Таке ім’я повторюється у списку. Уточни ім’я.',duplicate_name:'Таке ім’я вже є в грі з іншою поштою. Уточни ім’я або звернися до організатора.',invalid:'Перевір ім’я та запрошення.'};
+function parsePersonList(input){
+ const rows=[],errors=[],emails=new Set(),names=new Set();
+ const emailPattern=/^[^\s@,;<>]+@[^\s@,;<>.]+(?:\.[^\s@,;<>.]+)+$/;
+ for(const [i,original] of input.split(/\r?\n/).entries()){
+  const row=original.trim();if(!row)continue;
+  const line=i+1;let code='',name='',email='';
+  const atCount=(row.match(/@/g)||[]).length;
+  if(atCount>1){
+   const chunks=row.split(/[\s,;]+/).filter(Boolean),positions=chunks.map((v,j)=>v.includes('@')?j:-1).filter(j=>j>=0);
+   code=positions.some((j,k)=>k>0&&j>positions[k-1]+1)?'multiple_people':'multiple_emails';
+  }else{
+   const match=row.match(/^(.*?)[\s,;]+([^\s,;]+)$/);
+   if(match){name=match[1].trim();email=match[2].trim()}
+   else if(row.includes('@')||row.includes('.')){email=row}
+   else{code='missing_email'}
+   if(!code){
+    if(!email.includes('@')&&!email.includes('.')&&!/[,;\t]/.test(row))code='missing_email';
+    else if(/[,;\t]/.test(name))code='multiple_people';
+    else if(name.includes('@'))code='multiple_people';
+    else if(!emailPattern.test(email)||email.length>254)code='invalid_email';
+    else if(!name)code='missing_name';
+    else if(name.length>150)code='invalid';
+   }
+  }
+  if(!code){const e=email.toLowerCase(),n=name.toLowerCase();if(emails.has(e))code='duplicate_email';else if(names.has(n))code='duplicate_name_list';emails.add(e);names.add(n)}
+  if(code)errors.push({line,message:listErrorMessages[code]});else rows.push({line,original,name,email});
+ }
+ return {rows,errors};
+}
+function listFeedbackHTML(){
+ if(!listFeedback)return '';
+ const {validation,errors=[],summary=''}=listFeedback;
+ return (validation?'<div style="font-weight:650;color:#8B4664">У списку є помилки.</div><p>Виправ їх, щоб додати учасників та надіслати запрошення.</p>':'')+(summary?'<p>'+esc(summary)+'</p>':'')+errors.map(e=>'<p style="color:#8B4664">'+(e.line?'Рядок '+e.line+' — ':'')+esc(e.message)+'</p>').join('');
+}
+function showListFeedback(value){listFeedback=value;const el=$('listFeedback');if(el)el.innerHTML=listFeedbackHTML()}
+
 let singleEmail='';
-function bulkForm(){if(bulkOwner!==credential){bulkOwner=credential;singleName='';singleEmail='';listDraft='';listOpen=false}return `<div style="margin-top:12px"><div class="label">Додати учасників</div><form class="stack" onsubmit="addPerson(event)">${field('newPerson','Ім’я та прізвище','Ім’я учасника',singleName,'text','required maxlength="150" oninput="singleName=this.value"')}${field('newPersonEmail','Електронна пошта','name@example.com',singleEmail,'email','required maxlength="254" oninput="singleEmail=this.value"')}<button class="btn full" type="submit">Додати й надіслати запрошення</button></form><button type="button" class="link participant-list-toggle" onclick="togglePersonList()" aria-expanded="${listOpen}">${listOpen?'Згорнути список':'Додати списком'}</button>${listOpen?`<form class="participant-list-form" onsubmit="addPersonList(event)"><small>Один учасник у рядку: ім’я та електронна пошта через табуляцію, кому або крапку з комою. Можна вставити два стовпці з Excel.</small><textarea id="personList" aria-label="Список учасників" placeholder="Олена Ткаченко; name@example.com" oninput="listDraft=this.value">${esc(listDraft)}</textarea><div class="actions"><button class="btn small" type="submit">Додати й надіслати</button><button type="button" class="btn outline small" onclick="togglePersonList()">Скасувати</button></div></form>`:''}</div>`}
+function bulkForm(){if(bulkOwner!==credential){bulkOwner=credential;singleName='';singleEmail='';listDraft='';listOpen=false;listFeedback=null}return `<div style="margin-top:12px"><div class="label">Додати учасників</div><form class="stack" onsubmit="addPerson(event)">${field('newPerson','Ім’я та прізвище','Ім’я учасника',singleName,'text','required maxlength="150" oninput="singleName=this.value"')}${field('newPersonEmail','Електронна пошта','name@example.com',singleEmail,'email','required maxlength="254" oninput="singleEmail=this.value"')}<button class="btn full" type="submit">Додати й надіслати запрошення</button></form><button type="button" class="link participant-list-toggle" onclick="togglePersonList()" aria-expanded="${listOpen}">${listOpen?'Згорнути список':'Додати списком'}</button>${listOpen?`<form class="participant-list-form" onsubmit="addPersonList(event)"><small>Один учасник у рядку: ім’я та електронна пошта через пробіл, кому, крапку з комою або табуляцію. Можна вставити два стовпці з Excel.</small><textarea id="personList" aria-label="Список учасників" placeholder="Олена Ткаченко; name@example.com" oninput="listDraft=this.value">${esc(listDraft)}</textarea><div id="listFeedback" role="status" aria-live="polite">${listFeedbackHTML()}</div><div class="actions"><button class="btn small" type="submit">Додати й надіслати</button><button type="button" class="btn outline small" onclick="togglePersonList()">Скасувати</button></div></form>`:''}</div>`}
 function togglePersonList(){if(busy)return;listOpen=!listOpen;render();if(listOpen)$('personList')?.focus()}
 function prepareNames(raw,existing,splitCommas=false){const seen=new Set(existing.map(n=>n.trim().toLocaleLowerCase('uk-UA'))),names=[],duplicates=[],invalid=[];for(const part of raw.split(splitCommas?/[,\r\n]+/:/\r\n|\n|\r/)){const n=part.trim();if(!n)continue;const k=n.toLocaleLowerCase('uk-UA');if(seen.has(k)){duplicates.push(n);continue}seen.add(k);if([...n].length>150){invalid.push(n);continue}names.push(n)}return {names,duplicates,invalid}}
 async function savePersonIdentity(name,email,participantId=null){const t=token();const r=await emailApi({action:'invite_identity',admin_token:credential,name,email,participant_id:participantId,invitation_token:participantId?null:t});if(r.new&&r.id){const g=adminEntry();remember({...g,invites:{...g.invites,[r.id]:t}})}return r}
@@ -297,7 +335,32 @@ function inviteResult(r){return r.status==='already_joined'?'Ця пошта в�
 function sendInvitationAgain(i){const p=state.people[i];if(!p||p.joined)return;run(async()=>{const r=await savePersonIdentity(null,null,p.id);await refresh();toast(inviteResult(r))})}
 async function bindOldInvitation(i){const p=state.people[i];if(!p||p.joined||p.email_invited)return;const address=await askInput('Додати пошту','Електронна пошта учасника «'+p.name+'»','email','Надіслати запрошення');if(address===null||!address.trim())return;run(async()=>{const r=await savePersonIdentity(null,address.trim(),p.id);await refresh();toast(inviteResult(r))})}
 function addPerson(e){e.preventDefault();if(busy||state.drawn)return;singleName=$('newPerson').value.trim();singleEmail=$('newPersonEmail').value.trim();if(!singleName||!singleEmail)return;run(async()=>{const r=await savePersonIdentity(singleName,singleEmail);singleName='';singleEmail='';await refresh();$('newPerson')?.focus();toast(inviteResult(r))})}
-function addPersonList(e){e.preventDefault();if(busy||state.drawn)return;listDraft=$('personList').value;const rows=listDraft.split(/\r?\n/).map(x=>x.trim()).filter(Boolean);if(!rows.length)return;run(async()=>{let sent=0,saved=0,existing=0,failed=[];for(const row of rows){const parts=row.split(/\t|;|,/).map(x=>x.trim());if(parts.length!==2||!parts[0]||!parts[1]){failed.push(row);continue}try{const r=await savePersonIdentity(parts[0],parts[1]);if(r.status==='already_joined')existing++;else if(r.mail_status==='sent')sent++;else saved++}catch{failed.push(row)}}listDraft=failed.join('\n');listOpen=failed.length>0;await refresh();toast('Листів надіслано: '+sent+'. Уже приєдналися: '+existing+'. Збережено без листа: '+saved+'. Не додано: '+failed.length)})}
+function addPersonList(e){
+ e.preventDefault();if(busy||state.drawn)return;listDraft=$('personList').value;
+ const {rows,errors}=parsePersonList(listDraft);
+ if(errors.length){showListFeedback({validation:true,errors});return}
+ if(!rows.length)return;
+ showListFeedback(null);
+ return run(async()=>{
+  let result;
+  try{result=await rpc('santa_check_invite_list',{...aa(),p_rows:rows.map(({name,email})=>({name,email}))})}
+  catch(e){showListFeedback({validation:false,errors:[{message:e.message}]});return}
+  if(result?.status!=='ok'){showListFeedback({validation:false,errors:[{message:emailErrors[result?.status]||msg[result?.status]||emailErrors.invalid}]});return}
+  if(result.errors.length){showListFeedback({validation:true,errors:result.errors.map(x=>({line:rows[x.index-1]?.line,message:listErrorMessages[x.code]||emailErrors[x.code]||emailErrors.invalid}))});return}
+  let sent=0,saved=0,existing=0,failed=[],deliveryErrors=[];
+  for(const row of rows){
+   try{const r=await savePersonIdentity(row.name,row.email);
+    if(r.status==='already_joined'){existing++}
+    else if(r.mail_status==='sent'){sent++}
+    else{saved++;deliveryErrors.push({line:row.line,message:row.name+' — '+inviteResult(r)})}
+   }catch(e){failed.push(row);deliveryErrors.push({line:row.line,message:row.name+' — '+(e.message||'Не вдалося надіслати лист. Спробуй пізніше.')})}
+  }
+  listDraft=failed.map(x=>x.original).join('\n');listOpen=deliveryErrors.length>0;
+  const summary='Листів надіслано: '+sent+'. Уже приєдналися: '+existing+'. Збережено без листа: '+saved+'. Не додано: '+failed.length;
+  listFeedback=deliveryErrors.length?{validation:false,summary,errors:deliveryErrors}:null;
+  showListFeedback(listFeedback);await refresh();toast(summary)
+ })
+}
 async function removePerson(i){let p=state.people[i];if(!p||!await askAction('Видалити учасника?','Учасник «'+p.name+'» втратить доступ до гри, а його побажання буде видалено.','Видалити учасника'))return;run(async()=>{check(await rpc('santa_remove_person',{...aa(),p_participant_id:p.id}));let g=adminEntry(),invites={...g.invites};delete invites[p.name];delete invites[p.id];remember({...g,invites});await refresh()})}
 function adminPair(i){let x=i===undefined?{giver:$('adminA').value,recipient:$('adminB').value}:state.exclusions[i];if(!x.giver||!x.recipient||x.giver===x.recipient){toast('Обери двох різних учасників.');return}run(async()=>{check(await rpc('santa_set_pair',{...aa(),p_first:x.giver,p_second:x.recipient,p_exclude:i===undefined}));await refresh()})}
 function sharedLink(mode,button){run(async()=>{let g=adminEntry(),t=g.shared;if(state.drawn)return;if(!state.shared_open||!valid(t)){if(state.shared_open&&!await askAction('Оновити спільне посилання?','Попереднє посилання перестане працювати.','Створити нове посилання'))return;t=token();check(await rpc('santa_set_shared',{...aa(),p_shared_token:t}));remember({...g,shared:t});await refresh()}if(mode==='open')return;const u=link('join',t);await copy(mode==='text'?invitationText(u):u,button)})}
