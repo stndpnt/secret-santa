@@ -161,9 +161,15 @@ begin
   p:=coalesce(found_email,bound);
  else
   p:=q.participant_id;
-  if p is null or not exists(select 1 from santa_private.invitations i where i.participant_id=p and i.token_hash=q.invitation_hash and i.redeemed_at is null) then return 'unavailable'; end if;
+  if p is null then return 'unavailable'; end if;
   select email into reserved from santa_private.invited_addresses where participant_id=p;
-  if reserved is not null and reserved<>lower(q.email) then return 'invalid_or_expired'; end if;
+  -- A mailed verification for a still-reserved mailbox remains valid if an
+  -- organizer later regenerates the separate chat invitation link.
+  if reserved is not null then
+   if reserved<>lower(q.email) then return 'invalid_or_expired'; end if;
+   if not exists(select 1 from santa_private.invitations i where i.participant_id=p and i.redeemed_at is null) then return 'unavailable'; end if;
+  elsif not exists(select 1 from santa_private.invitations i where i.participant_id=p and i.token_hash=q.invitation_hash and i.redeemed_at is null) then return 'unavailable';
+  end if;
   if (found_email is not null and found_email<>p) or (bound is not null and bound<>p) then return 'email_in_use'; end if;
  end if;
  if p is null then
