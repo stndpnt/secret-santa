@@ -58,7 +58,9 @@ Deno.serve(async (req: Request) => {
       const d=data.game;
       if(!d||typeof d.name!=='string'||d.name.trim().length<1||d.name.length>200||typeof d.budget!=='number'||!Number.isFinite(d.budget)||d.budget<0.01||d.budget>9999999999.99||!['UAH','EUR','USD','PLN'].includes(d.currency)||typeof d.wish_date!=='string'||!/^\d{4}-\d{2}-\d{2}$/.test(d.wish_date)||typeof d.gift_date!=='string'||!/^\d{4}-\d{2}-\d{2}$/.test(d.gift_date)||typeof d.rules!=='string'||d.rules.length>5000||typeof d.exclude_reciprocal!=='boolean')return reply({error:'invalid_game'},400);
       const v=randomToken();
-      const result=await rpc('santa_create_prepare',{p_email:email,p_verify_token:v,p_name:d.name,p_budget:d.budget,p_currency:d.currency,p_wish_date:d.wish_date,p_gift_date:d.gift_date,p_rules:d.rules,p_exclude_reciprocal:d.exclude_reciprocal});
+      const playerName=d.organizer_name??null;
+      if(playerName!==null&&(typeof playerName!=='string'||!playerName.trim()||playerName.trim().length>150))return reply({error:'invalid'},400);
+      const result=await rpc('santa_create_prepare_v2',{p_email:email,p_verify_token:v,p_name:d.name,p_budget:d.budget,p_currency:d.currency,p_wish_date:d.wish_date,p_gift_date:d.gift_date,p_rules:d.rules,p_exclude_reciprocal:d.exclude_reciprocal,p_organizer_name:playerName});
       if(result!=='send')return reply({error:result},result==='rate_limited'?429:400);
       const link=SITE+'/#create-email='+v;
       const mail=await fetch('https://api.resend.com/emails',{method:'POST',headers:{Authorization:'Bearer '+resend,'Content-Type':'application/json','Idempotency-Key':'santa-create/'+v},body:JSON.stringify({from:'WowNewton <hello@wownewton.com>',to:[email],subject:'Таємний Санта — підтверди створення гри',text:'Підтвердь пошту та створи гру: '+link+'\nПосилання дійсне 30 хвилин. Якщо ти не робив/робила цей запит, проігноруй лист.',html:'<div style="font-family:Arial,sans-serif;color:#293648;max-width:480px;margin:auto"><h2>Таємний Санта 🎅</h2><p>Підтвердь свою пошту, щоб створити гру.</p><p><a href="'+link+'" style="display:inline-block;background:#384F73;color:white;padding:12px 20px;border-radius:8px">Підтвердити та створити гру</a></p><p>Посилання дійсне 30 хвилин. Якщо ти не робив/робила запит, проігноруй лист.</p></div>'}),signal:AbortSignal.timeout(15000)});
@@ -66,7 +68,11 @@ Deno.serve(async (req: Request) => {
     }
     if(data.action==='create_confirm'){
       if(!validToken(data.verify_token)||!validToken(data.admin_token)||!validToken(data.shared_token))return reply({error:'invalid_request'},400);
-      const result=await rpc('santa_create_confirm',{p_verify_token:data.verify_token,p_admin_token:data.admin_token,p_shared_token:data.shared_token});
+      const playerAccess=data.player_access_token??randomToken();
+      const alphabet='ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+      const recovery=data.player_recovery_code??Array.from(crypto.getRandomValues(new Uint8Array(8)),x=>alphabet[x&31]).join('');
+      if(!validToken(playerAccess)||typeof recovery!=='string'||!/^[A-HJ-NP-Z2-9]{8}$/.test(recovery))return reply({error:'invalid_request'},400);
+      const result=await rpc('santa_create_confirm_v2',{p_verify_token:data.verify_token,p_admin_token:data.admin_token,p_shared_token:data.shared_token,p_access_token:playerAccess,p_recovery_token:recovery});
       return result==='created'?reply({success:true,status:'created'}):reply({error:result},400);
     }
     // The verification link is sent only to the server-selected mailbox.
