@@ -94,7 +94,7 @@ Deno.serve(async (req: Request) => {
     if(data.action==='join_confirm'){
       if(!validToken(data.verify_token)||!validToken(data.access_token)||typeof data.recovery_code!=='string'||!/^[A-HJ-NP-Z2-9]{8}$/.test(data.recovery_code))return reply({error:'invalid_request'},400);
       const result=await rpc('santa_join_confirm',{p_verify_token:data.verify_token,p_access_token:data.access_token,p_recovery_token:data.recovery_code});
-      return result==='joined'?reply({success:true,status:'joined'}):reply({error:result},400);
+      return ['joined','pending'].includes(result)?reply({success:true,status:result}):reply({error:result},400);
     }
 
     if (data.action === 'worker') {
