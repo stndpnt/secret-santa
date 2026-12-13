@@ -36,7 +36,7 @@ Deno.serve(async (req: Request) => {
     return await r.json();
   };
   try {
-    // Read at most 4096 bytes before JSON parsing.
+    // Read at most 32768 bytes before JSON parsing.
     const reader = req.body?.getReader();
     if (!reader) return reply({error:'invalid_request'}, 400);
     const decoder = new TextDecoder();
@@ -45,14 +45,30 @@ Deno.serve(async (req: Request) => {
       const {done,value} = await reader.read();
       if (done) break;
       size += value.byteLength;
-      if (size > 4096) { await reader.cancel(); return reply({error:'request_too_large'},413); }
+      if (size > 32768) { await reader.cancel(); return reply({error:'request_too_large'},413); }
       body += decoder.decode(value,{stream:true});
     }
     body += decoder.decode();
     let data;
     try { data = JSON.parse(body); } catch { return reply({error:'invalid_json'},400); }
     if (!data || typeof data !== 'object' || Array.isArray(data)) return reply({error:'invalid_request'},400);
-
+    if(data.action==='create_request'){
+      const email=typeof data.email==='string'?data.email.trim():'';
+      if(!email||email.length>254||!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email))return reply({error:'invalid_email'},400);
+      const d=data.game;
+      if(!d||typeof d.name!=='string'||d.name.trim().length<1||d.name.length>200||typeof d.budget!=='number'||!Number.isFinite(d.budget)||d.budget<0.01||d.budget>9999999999.99||!['UAH','EUR','USD','PLN'].includes(d.currency)||typeof d.wish_date!=='string'||!/^\d{4}-\d{2}-\d{2}$/.test(d.wish_date)||typeof d.gift_date!=='string'||!/^\d{4}-\d{2}-\d{2}$/.test(d.gift_date)||typeof d.rules!=='string'||d.rules.length>5000||typeof d.exclude_reciprocal!=='boolean')return reply({error:'invalid_game'},400);
+      const v=randomToken();
+      const result=await rpc('santa_create_prepare',{p_email:email,p_verify_token:v,p_name:d.name,p_budget:d.budget,p_currency:d.currency,p_wish_date:d.wish_date,p_gift_date:d.gift_date,p_rules:d.rules,p_exclude_reciprocal:d.exclude_reciprocal});
+      if(result!=='send')return reply({error:result},result==='rate_limited'?429:400);
+      const link=SITE+'/#create-email='+v;
+      const mail=await fetch('https://api.resend.com/emails',{method:'POST',headers:{Authorization:'Bearer '+resend,'Content-Type':'application/json','Idempotency-Key':'santa-create/'+v},body:JSON.stringify({from:'WowNewton <hello@wownewton.com>',to:[email],subject:'Таємний Санта — підтверди створення гри',text:'Підтвердь пошту та створи гру: '+link+'\nПосилання дійсне 30 хвилин. Якщо ти не робив/робила цей запит, проігноруй лист.',html:'<div style="font-family:Arial,sans-serif;color:#293648;max-width:480px;margin:auto"><h2>Таємний Санта 🎅</h2><p>Підтвердь свою пошту, щоб створити гру.</p><p><a href="'+link+'" style="display:inline-block;background:#384F73;color:white;padding:12px 20px;border-radius:8px">Підтвердити та створити гру</a></p><p>Посилання дійсне 30 хвилин. Якщо ти не робив/робила запит, проігноруй лист.</p></div>'}),signal:AbortSignal.timeout(15000)});
+      return mail.ok?reply({success:true,status:'sent'}):reply({error:'mail_send_failed'},502);
+    }
+    if(data.action==='create_confirm'){
+      if(!validToken(data.verify_token)||!validToken(data.admin_token)||!validToken(data.shared_token))return reply({error:'invalid_request'},400);
+      const result=await rpc('santa_create_confirm',{p_verify_token:data.verify_token,p_admin_token:data.admin_token,p_shared_token:data.shared_token});
+      return result==='created'?reply({success:true,status:'created'}):reply({error:result},400);
+    }
     if (data.action === 'join_request') {
       const mode=data.mode;
       const invitation=data.invitation_token;
