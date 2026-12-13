@@ -69,27 +69,44 @@ Deno.serve(async (req: Request) => {
       const result=await rpc('santa_create_confirm',{p_verify_token:data.verify_token,p_admin_token:data.admin_token,p_shared_token:data.shared_token});
       return result==='created'?reply({success:true,status:'created'}):reply({error:result},400);
     }
+    // The verification link is sent only to the server-selected mailbox.
+    const sendJoinMail=async(address:string,verify:string,invited:boolean)=>{
+      const link=SITE+'/#join-email='+verify;
+      const validity=invited?'7 днів':'30 хвилин';
+      try {
+        const mail=await fetch('https://api.resend.com/emails',{
+          method:'POST',headers:{Authorization:'Bearer '+resend,'Content-Type':'application/json','Idempotency-Key':'santa-join/'+verify},
+          body:JSON.stringify({from:'WowNewton <hello@wownewton.com>',to:[address],subject:'Таємний Санта — '+(invited?'тебе запросили до гри!':'підтверди участь'),
+            text:'Підтвердь участь у грі: '+link+'\nПосилання дійсне '+validity+'. Якщо ти не очікував/очікувала запрошення, проігноруй лист.',
+            html:'<div style="font-family:Arial,sans-serif;color:#293648;max-width:480px;margin:auto"><h2>Таємний Санта 🎅</h2><p>'+(invited?'Тебе запросили до гри!':'Підтвердь свою пошту та участь.')+'</p><p><a href="'+link+'" style="display:inline-block;background:#384F73;color:white;padding:12px 20px;border-radius:8px">Підтвердити участь</a></p><p>Посилання дійсне '+validity+'. Якщо ти не очікував/очікувала запрошення, проігноруй лист.</p></div>'}),signal:AbortSignal.timeout(15000)
+        });
+        return mail.ok;
+      } catch {return false;}
+    };
+    if(data.action==='invite_identity'){
+      const name=typeof data.name==='string'?data.name.trim():null;
+      const email=typeof data.email==='string'?data.email.trim():null;
+      const person=data.participant_id??null;
+      const invitation=data.invitation_token??null;
+      if(!validToken(data.admin_token)||(person!==null&&(typeof person!=='string'||!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(person)))||(invitation!==null&&!validToken(invitation)))return reply({error:'invalid_request'},400);
+      const verify=randomToken();
+      const result=await rpc('santa_invite_identity',{p_admin_token:data.admin_token,p_name:name,p_email:email,p_participant_id:person,p_invitation_token:invitation,p_verify_token:verify});
+      if(result?.status==='already_joined')return reply({success:true,status:'already_joined'});
+      if(result?.status==='saved')return reply({success:true,status:'saved',id:result.id,new:result.new,mail_status:result.mail_status});
+      if(result?.status!=='send'||typeof result.email!=='string')return reply({error:result?.status||'invalid'},400);
+      const ok=await sendJoinMail(result.email,verify,true);
+      return reply({success:true,status:'saved',id:result.id,new:result.new,mail_status:ok?'sent':'mail_send_failed'});
+    }
     if (data.action === 'join_request') {
       const mode=data.mode;
       const invitation=data.invitation_token;
-      const email=typeof data.email==='string'?data.email.trim():'';
-      const person=data.participant_id??null;
+      const email=typeof data.email==='string'?data.email.trim():null;
       const name=typeof data.name==='string'?data.name.trim():null;
-      if(!['shared','personal'].includes(mode)||!validToken(invitation)||
-        (person!==null&&(typeof person!=='string'||!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(person))))return reply({error:'invalid_request'},400);
-      if(!email||email.length>254||!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email))return reply({error:'invalid_email'},400);
+      if(!['shared','personal'].includes(mode)||!validToken(invitation))return reply({error:'invalid_request'},400);
       const verify=randomToken();
-      const result=await rpc('santa_join_prepare',{p_mode:mode,p_invitation_token:invitation,p_participant_id:person,p_name:name,p_email:email,p_verify_token:verify});
-      if(result!=='send')return reply({error:result},result==='rate_limited'?429:400);
-      const link=SITE+'/#join-email='+verify;
-      const mail=await fetch('https://api.resend.com/emails',{
-        method:'POST',headers:{Authorization:'Bearer '+resend,'Content-Type':'application/json','Idempotency-Key':'santa-join/'+verify},
-        body:JSON.stringify({from:'WowNewton <hello@wownewton.com>',to:[email],subject:'Таємний Санта — підтверди участь',
-          text:'Щоб підтвердити пошту та приєднатися до гри, відкрий посилання: '+link+'\nВоно дійсне 30 хвилин. Якщо ти не робив/робила запит, проігноруй лист.',
-          html:'<div style="font-family:Arial,sans-serif;color:#293648;max-width:480px;margin:auto"><h2>Таємний Санта 🎅</h2><p>Підтвердь пошту та приєднайся до гри.</p><p><a href="'+link+'" style="display:inline-block;background:#384F73;color:white;padding:12px 20px;border-radius:8px">Підтвердити участь</a></p><p>Посилання дійсне 30 хвилин. Якщо ти не робив/робила запит, проігноруй лист.</p></div>'}),
-        signal:AbortSignal.timeout(15000)
-      });
-      return mail.ok?reply({success:true,status:'sent'}):reply({error:'mail_send_failed'},502);
+      const result=await rpc('santa_identity_join_prepare',{p_mode:mode,p_invitation_token:invitation,p_name:name,p_email:email,p_verify_token:verify});
+      if(result?.status!=='send'||typeof result.email!=='string')return reply({error:result?.status||'invalid'},result?.status==='rate_limited'?429:400);
+      return await sendJoinMail(result.email,verify,false)?reply({success:true,status:'sent'}):reply({error:'mail_send_failed'},502);
     }
     if(data.action==='join_confirm'){
       if(!validToken(data.verify_token)||!validToken(data.access_token)||typeof data.recovery_code!=='string'||!/^[A-HJ-NP-Z2-9]{8}$/.test(data.recovery_code))return reply({error:'invalid_request'},400);
