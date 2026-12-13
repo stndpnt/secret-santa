@@ -105,7 +105,7 @@ let actionEpoch=0;
 let navigationRestoring=false,navigationPending=null,navigationHash=location.hash,createNavigationEmail='';
 const navigationApprovals=new Map();
 function navigationRoute(){
- if(['home','myGames','create','recover','config'].includes(role))return {page:role};
+ if(['home','myGames','create','createSent','recover','config'].includes(role))return {page:role};
  if(['admin','participant'].includes(role)&&state?.id)return {page:role,account:state.id,...(role==='participant'?{tab}: {})};
  if(role==='joinApproval'&&pendingApproval?.access){let id=[...navigationApprovals].find(([,value])=>value===pendingApproval.access)?.[0];if(!id){id=crypto.randomUUID();navigationApprovals.set(id,pendingApproval.access)}return {page:role,id}}
  return null;
@@ -127,7 +127,7 @@ async function restoreNavigation(target){
   const route=target.route;
   if(target.hash){pendingRoute=new URLSearchParams(target.hash.slice(1));bootRoute();return}
   pendingRoute=new URLSearchParams();
-  if(!route||!['home','myGames','create','recover','config','admin','participant','joinApproval'].includes(route.page)){home();return}
+  if(!route||!['home','myGames','create','createSent','recover','config','admin','participant','joinApproval'].includes(route.page)){home();return}
   if(['admin','participant'].includes(route.page)){
    const saved=get('games',[]).find(g=>g.role===route.page&&g.account_id===route.account);
    if(!saved){openMyGames();return}
@@ -138,6 +138,7 @@ async function restoreNavigation(target){
    return;
   }
   if(route.page==='joinApproval'){const access=navigationApprovals.get(route.id),list=get('joinApprovals',[]),p=list.find(x=>x.access===access);if(!p){openMyGames();return}pendingApproval=p;role='joinApproval';credential='';render();return}
+  if(route.page==='createSent'){if(!draft)start();else{role='createSent';render()}return}
   if(route.page==='create'){if(!draft)start();else{role='create';resetEmail();emailDraft=createNavigationEmail;render()}return}
   if(route.page==='myGames'){openMyGames();return}
   if(route.page==='recover'){openRecovery();return}
