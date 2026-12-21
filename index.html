@@ -327,24 +327,18 @@ function recoveryGameScreen(){return header(L("Мої ігри","My games"),'')+
 async function redeemEmailGame(i){const g=emailRecoveryGames?.[i],t=emailRecoveryLink;if(!g||!valid(t)||!['admin','participant'].includes(g.role))return;if(!await askAction(L("Відновити доступ?","Restore access?"),L("Гра «","Game “")+g.game+L("». Старий ключ доступу перестане працювати.","”. Your old access key will stop working."),L("Відновити доступ","Restore access")))return;return run(async()=>{if(role!=='emailRecovery'||emailRecoveryLink!==t)return;let p=emailRecoveryPending?.id===g.id?emailRecoveryPending:{id:g.id,access:token(),recovery:recoveryCode()};emailRecoveryPending=p;let recovered;try{const res=await emailApi({action:'recover_redeem',recovery_link:t,contact_id:g.id,new_access_token:p.access,new_recovery_code:p.recovery});recovered=res.role;if(recovered!==g.role)throw Error(L("Не вдалося відновити доступ.","Could not restore access."))}catch(e){const check=await rpc(g.role==='admin'?'santa_admin_state_v2':'santa_participant_state_v2',g.role==='admin'?{p_admin_token:p.access}:{p_access_token:p.access});if(!check||check.id!==g.account_id)throw e;recovered=g.role}if(role!=='emailRecovery'||emailRecoveryLink!==t)return;const games=get('games',[]),old=games.find(x=>x.role===g.role&&x.account_id===g.account_id);if(old){put('games',games.filter(x=>x.role!==g.role||x.account_id!==g.account_id));remember({...old,token:p.access})}recoveryShown='';await openCabinet(recovered,p.access);resetEmailRecovery();toast(L("Доступ відновлено.","Access restored."))})}
 function openMyGames(){if(busy)return;saveCreateNavigation();resetEmailRecovery();role='myGames';render();if(valid(accountSession))void loadAccountGames()}
 function accountGameRows(){
- const hidden=new Set(get('hiddenGameContacts',[]));let count=0;
  const rows=accountData.games.map(g=>{
   const admin=g.role==='admin';
-  if(!admin&&hidden.has(g.id)){count++;return ''}
-  const action=admin?L('Видалити гру','Delete game'):L('Прибрати з мого списку','Remove from my list');
+  const canRemove=admin||(g.role==='participant'&&g.drawn===false);
+  const action=admin?L('Видалити гру','Delete game'):L('Відмовитися від участі','Leave the game');
   const info=(admin?L('Організатор','Organizer'):L('Учасник · ','Participant · ')+(g.name||''))+' · '+fmt(g.gift_date);
-  return `<div class="person saved-game"><div><b>${esc(g.game)}</b><small>${esc(info)}</small></div><div class="actions" data-contact="${esc(g.id)}"><button class="btn small" onclick="openAccountSavedById(this.parentElement.dataset.contact)">${L('Відкрити гру','Open game')}</button><button class="btn outline small icon-delete" title="${action}" aria-label="${esc(action+' — '+g.game+' · '+info)}" onclick="removeAccountGame(this.parentElement.dataset.contact)">${trashIcon}</button></div></div>`
+  return `<div class="person saved-game"><div><b>${esc(g.game)}</b><small>${esc(info)}</small></div><div class="actions" data-contact="${esc(g.id)}"><button class="btn small" onclick="openAccountSavedById(this.parentElement.dataset.contact)">${L('Відкрити гру','Open game')}</button>${canRemove?`<button class="btn outline small icon-delete" title="${action}" aria-label="${esc(action+' — '+g.game+' · '+info)}" onclick="removeAccountGame(this.parentElement.dataset.contact)">${trashIcon}</button>`:''}</div></div>`
  }).join('');
- const restore=count?`<button type="button" class="link" onclick="restoreHiddenGames()">${L('Повернути приховані ігри','Restore hidden games')} (${count})</button>`:'';
- return (rows||(count?'':L('<p>Немає доступних ігор.</p>','<p>No games available.</p>')))+restore;
+ return rows||L('<p>Немає доступних ігор.</p>','<p>No games available.</p>');
 }
 function openAccountSavedById(id){
  const index=accountData?.games?.findIndex(g=>g.id===id);
  if(index>=0)return openAccountSaved(index);
-}
-function restoreHiddenGames(){
- const current=new Set(accountData.games.map(g=>g.id));
- put('hiddenGameContacts',get('hiddenGameContacts',[]).filter(id=>!current.has(id)));render();
 }
 function confirmGameRemoval(name,date){
  return askAction(L('Видалити гру «'+name+'»?','Delete “'+name+'”?'),
@@ -355,28 +349,33 @@ function confirmGameRemoval(name,date){
 async function deleteAndForgetGame(t,id){
  check(await rpc('santa_delete_game',{p_admin_token:t}));
  const removed=(accountData?.games||[]).filter(g=>g.game_id===id);
- const ids=new Set(removed.map(g=>g.id));
  const accounts=new Set(removed.map(g=>g.account_id));
  if(accountData){
   accountData.games=accountData.games.filter(g=>g.game_id!==id);
   accountData.approvals=(accountData.approvals||[]).filter(a=>a.game_id!==id);
  }
  put('games',get('games',[]).filter(x=>x.token!==t&&x.game_id!==id&&x.account_id!==id&&!accounts.has(x.account_id)));
- put('hiddenGameContacts',get('hiddenGameContacts',[]).filter(x=>!ids.has(x)));
 }
 async function removeAccountGame(id){
  const session=accountSession,g=accountData?.games?.find(x=>x.id===id);
  if(!g||busy||!valid(session)||role!=='myGames')return;
  const admin=g.role==='admin';
- const confirmed=admin?await confirmGameRemoval(g.game,g.gift_date):await askAction(
-  L('Прибрати гру «'+g.game+'» зі списку?','Remove “'+g.game+'” from your list?'),
-  L('Гру буде приховано лише в цьому браузері. Ти залишишся учасником. Гру можна повернути в «Мої ігри».','This only hides the game in this browser. You’ll still be a participant and can restore it in My games.'),L('Прибрати','Remove'));
- if(!confirmed||session!==accountSession||role!=='myGames'||!accountData?.games?.some(x=>x.id===id&&x.role===g.role&&x.game_id===g.game_id))return;
- if(!admin){put('hiddenGameContacts',[...new Set([...get('hiddenGameContacts',[]),id])]);render();return}
+ if(!admin&&(g.role!=='participant'||g.drawn!==false))return;
+ const confirmed=admin?await confirmGameRemoval(g.game,g.gift_date):await confirmParticipantLeave();
+ if(!confirmed||session!==accountSession||role!=='myGames')return;
+ const current=accountData?.games?.find(x=>x.id===id&&x.role===g.role&&x.game_id===g.game_id&&x.account_id===g.account_id);
+ if(!current)return;
+ if(!admin&&current.drawn!==false)return toast(drawClosedMessage());
  return run(async()=>{
-  const t=await accountGameToken(g);
-  await deleteAndForgetGame(t,g.game_id);
-  render();toast(L('Гру видалено','Game deleted'));await loadAccountGames();
+  const t=await accountGameToken(current);
+  if(admin)await deleteAndForgetGame(t,current.game_id);
+  else if(!await leaveParticipation(current.account_id,t)){
+   const latest=await loadAccountGames();
+   if(latest?.games?.some(x=>x.id===id&&x.drawn))return toast(drawClosedMessage());
+   check(false);
+  }
+  render();toast(admin?L('Гру видалено','Game deleted'):L('Ти більше не береш участі в цій грі.','You have left the game.'));
+  await loadAccountGames();
  });
 }
 function myGamesScreen(){if(!valid(accountSession))return header(L("Мої ігри","My games"),L("Введи електронну пошту, щоб отримати доступ до своїх ігор.","Enter your email address to access your games."))+`<div class="stack cabinet"><form class="card" onsubmit="requestRecoveryEmail(event)">${field('recoveryEmail',L("Електронна пошта","Email"),'name@example.com','','email','required maxlength="254" autocomplete="email"')}${L("<button class=\"btn full\" type=\"submit\">Надіслати посилання</button>","<button class=\"btn full\" type=\"submit\">Send link</button>")}${emailRecoverySent?L("<div class=\"notice\">Перевір пошту й папку «Спам». Якщо доступних ігор і заявок немає, у листі буде кнопка «Створити гру». Посилання для входу діє 30 хвилин.</div>","<div class=\"notice\">Check your inbox and spam folder. If you have no available games or pending requests, the email will include a “Create a game” button. Sign-in links are valid for 30 minutes.</div>"):''}</form></div>`;return header(L("Мої ігри","My games"),L("Твої ігри та запрошення.","Your games and invitations."))+`<div class="stack cabinet"><div class="card"><div class="account-heading"><p class="verified-email">${accountData?.email?'✓ '+esc(accountData.email):''}${L("</p><button class=\"btn outline small account-logout\" onclick=\"logoutAccount()\"><svg width=\"15\" height=\"15\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.8\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><path d=\"M10 17l5-5-5-5m5 5H3m9-9h7a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2h-7\"/></svg>Вийти</button></div>","</p><button class=\"btn outline small account-logout\" onclick=\"logoutAccount()\"><svg width=\"15\" height=\"15\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.8\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><path d=\"M10 17l5-5-5-5m5 5H3m9-9h7a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2h-7\"/></svg>Sign out</button></div>")}${accountError?`<div class="notice">${esc(accountError)}${L("</div><button class=\"btn outline\" onclick=\"loadAccountGames()\">Повторити перевірку</button>","</div><button class=\"btn outline\" onclick=\"loadAccountGames()\">Try checking again</button>")}`:!accountData?L("<p>Завантажуємо…</p>","<p>Loading…</p>"):accountGameRows()}</div>${accountApprovalBlock()}</div>`}
@@ -386,9 +385,7 @@ function home(){saveCreateNavigation();closeActionDialog();if($('wishConfirm').o
 function header(title,desc,extra=''){return `${L("<div class=\"heading\"><div><div class=\"eyebrow\">Таємний Санта</div><h2>","<div class=\"heading\"><div><div class=\"eyebrow\">Secret Santa</div><h2>")}${esc(title)}</h2><p>${esc(desc)}</p></div>${extra}</div>`}
 function field(id,label,placeholder,value='',type='text',attrs=''){return `<div class="field"><label for="${id}">${label}</label><input id="${id}" type="${type}" placeholder="${esc(placeholder)}" value="${esc(value)}" ${attrs}></div>`}
 function area(id,label,placeholder,value='',attrs=''){return `<div class="field"><label for="${id}">${label}</label><textarea id="${id}" placeholder="${esc(placeholder)}" ${attrs}>${esc(value)}</textarea></div>`}
-function savedGamesBlock(){let games=get('games',[]).filter(g=>!g.gift_date||todayKyiv()<=expireDate(g.gift_date));put('games',games);return `${games.length?`${L("<div class=\"card\"><h3>Мої ігри</h3>","<div class=\"card\"><h3>My games</h3>")}${games.map((g,i)=>`<div class="person saved-game"><div><b>${esc(g.name)}</b><small>${fmt(g.gift_date)} · ${g.role==='admin'?L("Організатор","Organizer"):L("Учасник","Participant")}</small></div><div class="actions"><button class="btn small" onclick="openSaved(${i}${L(")\">Відкрити гру</button><button class=\"btn outline small icon-delete\" onclick=\"forgetSaved(",")\">Open game</button><button class=\"btn outline small icon-delete\" onclick=\"forgetSaved(")}${i})" title="${g.role==='admin'?L("Видалити гру","Delete game"):L("Прибрати з мого списку","Remove from my list")}" aria-label="${g.role==='admin'?L("Видалити гру","Delete game"):L("Прибрати з мого списку","Remove from my list")}">${trashIcon}</button></div></div>`).reverse().join('')}</div>`:''}`}
 function renderHome(){return `${L("<section class=\"hero\"><div><h1>Нехай станеться диво.</h1><p>Одна маленька таємниця. Багато великих радощів.</p><div class=\"hero-actions\"><button class=\"btn light\" onclick=\"start()\">Створити гру</button><button class=\"btn outline\" onclick=\"openMyGames()\">Мої ігри</button></div><div class=\"winter-footer\" aria-hidden=\"true\">❄　✧　❄</div></div>","<section class=\"hero\"><div><h1>Let a little magic happen.</h1><p>One little secret. Lots of festive joy.</p><div class=\"hero-actions\"><button class=\"btn light\" onclick=\"start()\">Create a game</button><button class=\"btn outline\" onclick=\"openMyGames()\">My games</button></div><div class=\"winter-footer\" aria-hidden=\"true\">❄　✧　❄</div></div>")}${art}${L("</section><div class=\"features\"><div class=\"card\"><div class=\"feature-icon\">✦</div><h3>Зручні запрошення</h3><p>Надішли персональні запрошення або одне спільне посилання.</p></div><div class=\"card\"><div class=\"feature-icon\">🎁</div><h3>Таємне жеребкування</h3><p>Кожен дарує та отримує один подарунок.</p></div><div class=\"card\"><div class=\"feature-icon\">✉</div><h3>Побажання без здогадок</h3><p>Анонімні запитання й нагадування допоможуть підібрати подарунок.</p></div></div><div class=\"card\" style=\"margin-bottom:20px\"><h3>Ваші секрети не зберігаються вічно</h3><p class=\"muted\">Через 30 днів після дати обміну подарунками гра, побажання, листування та результати жеребкування автоматично видаляються з активної бази даних.</p></div>","</section><div class=\"features\"><div class=\"card\"><div class=\"feature-icon\">✦</div><h3>Easy invitations</h3><p>Send personal invitations or a single shared link.</p></div><div class=\"card\"><div class=\"feature-icon\">🎁</div><h3>Secret draw</h3><p>Everyone gives and receives one gift.</p></div><div class=\"card\"><div class=\"feature-icon\">✉</div><h3>No guessing what to give</h3><p>Anonymous questions and reminders help you choose the right gift.</p></div></div><div class=\"card\" style=\"margin-bottom:20px\"><h3>Your secrets aren't kept forever</h3><p class=\"muted\">30 days after the gift exchange, the game, wishes, messages and draw results are automatically deleted from the active database.</p></div>")}${approvalHome()}${!PUBLIC_KEY?L("<p style=\"margin-top:18px\"><button class=\"link\" onclick=\"openConfig()\">Налаштування підключення (тест)</button></p>","<p style=\"margin-top:18px\"><button class=\"link\" onclick=\"openConfig()\">Connection settings (test)</button></p>"):''}`}
-function openSaved(i){let g=get('games',[])[i];run(()=>openCabinet(g.role,g.token))}async function forgetSaved(i){const g=get('games',[])[i];if(!g)return;if(g.role==='admin'){if(!await askAction(L("Видалити гру?","Delete game?"),L("Гра «","Game “")+g.name+L("» та всі її дані будуть остаточно видалені для всіх учасників.","” and all its data will be permanently deleted for every participant."),L("Видалити гру","Delete game")))return;run(async()=>{check(await rpc('santa_delete_game',{p_admin_token:g.token}));put('games',get('games',[]).filter(x=>x.token!==g.token));render();toast(L("Гру видалено","Game deleted"))})}else if(await askAction(L("Прибрати гру з браузера?","Remove the game from this browser?"),L("Гра та твоя участь у ній залишаться. Ти зможеш повернутися через підтверджену пошту або старий код відновлення.","The game and your participation will remain. You can return using your verified email or old recovery code."),L("Прибрати","Remove"))){put('games',get('games',[]).filter(x=>x.token!==g.token));render()}}
 function config(e){e.preventDefault();let k=$('publicKey').value.trim();if(!/^sb_publishable_[A-Za-z0-9_-]+$/.test(k)){toast(L("Введи лише Publishable key.","Enter only the Publishable key."));return}put('key',k);key=k;bootRoute()}
 function start(){resetEmail();createNavigationEmail='';draft={name:L("Таємний Санта","Secret Santa"),budget:'1000',currency:'UAH',wishDate:day(5),giftDate:day(15),rules:L("Не розкривайте свого отримувача до дня обміну подарунками.","Do not reveal your recipient until the day of the gift exchange."),mutual:true,names:[],pairs:[],organizerPlays:false,organizerName:''};role='create';render()}
 function capture(){for(let k of ['name','budget','currency','wishDate','giftDate','rules'])draft[k]=$('f_'+k).value;draft.organizerPlays=!!$('organizerPlays')?.checked;draft.organizerName=$('organizerName')?.value.trim()||''}
@@ -553,9 +550,28 @@ function renderNotes(){return `<div class="stack">${noteBox()}${prefs?`${L("<for
 function savePrefs(e){e.preventDefault();let a={...args(),p_optional:$('optional').checked,p_quiet_start:'00:00',p_quiet_end:'00:00'};run(async()=>{check(await rpc('santa_save_notification_preferences',a));await refresh();toast(L("Налаштування збережено","Settings saved"))})}
 function selectTab(t){run(async()=>{wishReview=false;tab=t;await refresh()})}
 function participantParticipation(){return state.drawn?'':L("<div class=\"card\"><h3>Твоя участь у грі</h3><p>✓ Участь підтверджено</p><button type=\"button\" class=\"link\" onclick=\"participantLeave()\">Відмовитися від участі</button></div>","<div class=\"card\"><h3>Your participation</h3><p>✓ Participation confirmed</p><button type=\"button\" class=\"link\" onclick=\"participantLeave()\">Leave the game</button></div>")}
-async function participantLeave(){if(busy||role!=='participant'||state.drawn)return;const id=state.id,t=credential;if(!await askAction(L("Відмовитися від участі?","Leave the game?"),L("Тебе буде виключено зі списку учасників, а твої побажання видалено.","You will be removed from the participant list and your wishes will be deleted."),L("Відмовитися від участі","Leave the game"),L("Залишитися у грі","Stay in the game")))return;
- if(role!=='participant'||credential!==t||state.id!==id||state.drawn)return;
- return run(async()=>{check(await rpc('santa_participant_leave',{p_access_token:t}));put('games',get('games',[]).filter(g=>g.role!=='participant'||(g.account_id!==id&&g.token!==t)).map(g=>g.role==='admin'&&g.own_participant_id===id?{...g,own_participant_id:null}:g));put('joinApprovals',get('joinApprovals',[]).filter(p=>p.access!==t));localStorage.removeItem(storage+'wish-draft:'+id);home()})
+function confirmParticipantLeave(){return askAction(L("Відмовитися від участі?","Leave the game?"),L("Тебе буде виключено зі списку учасників, а твої побажання видалено.","You will be removed from the participant list and your wishes will be deleted."),L("Відмовитися від участі","Leave the game"),L("Залишитися у грі","Stay in the game"))}
+function drawClosedMessage(){return L('Жеребкування вже відбулося. Відмовитися від участі більше не можна.','The draw has taken place. You can no longer leave this game.')}
+async function leaveParticipation(id,t){
+ const left=await rpc('santa_participant_leave',{p_access_token:t});
+ if(left!==true)return false;
+ put('games',get('games',[]).filter(g=>g.role!=='participant'||(g.account_id!==id&&g.token!==t)).map(g=>g.role==='admin'&&g.own_participant_id===id?{...g,own_participant_id:null}:g));
+ put('joinApprovals',get('joinApprovals',[]).filter(p=>p.access!==t));
+ localStorage.removeItem(storage+'wish-draft:'+id);
+ if(accountData?.games)accountData.games=accountData.games.filter(g=>g.role!=='participant'||g.account_id!==id).map(g=>g.role==='admin'&&g.own_participant_id===id?{...g,own_participant_id:null}:g);
+ return true;
+}
+async function participantLeave(){
+ if(busy||role!=='participant'||state.drawn)return;
+ const id=state.id,t=credential;
+ if(!await confirmParticipantLeave()||role!=='participant'||credential!==t||state.id!==id)return;
+ if(state.drawn)return toast(drawClosedMessage());
+ return run(async()=>{
+  if(await leaveParticipation(id,t)){home();return}
+  await refresh();
+  if(state?.drawn)return toast(drawClosedMessage());
+  check(false);
+ });
 }
 function renderPlayer(){return `<div class="stack cabinet">${recoveryBox()}${header(L("Привіт, ","Hi, ")+state.name+'!',L("Твоя гра: ","Your game: ")+state.game_name)}${playerGuide()}${playerRoleSwitch()}${L("<div class=\"card stats-content\" id=\"playerOverview\"><div class=\"game-summary\"><div class=\"stat-countdown\"><small>Гра відбудеться ","<div class=\"card stats-content\" id=\"playerOverview\"><div class=\"game-summary\"><div class=\"stat-countdown\"><small>The gift exchange is on ")}${fmt(state.gift_date)}${L("</small><b>Залишилося ","</small><b>Remaining: ")}${daysLeft()}${L(" дн.</b></div><div class=\"summary-budget\"><small>Бюджет</small><b>"," days</b></div><div class=\"summary-budget\"><small>Budget</small><b>")}${esc(state.budget)} ${esc(currency(state.currency))}</b></div></div><div class="rule"></div>${metricsOnly(state.statistics)}${rosterBlock(state.roster)}${L("<div class=\"rule\"></div><p><b>Побажання до:</b> ","<div class=\"rule\"></div><p><b>Wishes due by:</b> ")}${fmt(state.wish_date)}${L(" (рекомендовано)</p><p class=\"muted wish\">"," (recommended)</p><p class=\"muted wish\">")}${esc(state.rules)}${L("</p><small>Гра доступна до ","</p><small>Game available until ")}${fmt(expireDate(state.gift_date))}${L(" включно.</small></div><div class=\"tabs\">"," (inclusive).</small></div><div class=\"tabs\">")}${[['gift',L("Мій отримувач","My recipient")],['wish',L("Побажання","Wishes")+(state.submitted?' ✓':'')],['chat',L("Чат","Chat")+(chatUnread()?' ('+chatUnread()+')':'')],['notes',L("Сповіщення","Notifications")+(systemUnread()?' ('+systemUnread()+')':'')]].map(([v,l])=>`<button class="tab ${tab===v?'active':''}" onclick="selectTab('${v}')">${l}</button>`).join('')}</div><div id="playerContent">${tab==='gift'?renderGift():tab==='wish'?renderWish():tab==='chat'?(chat?.available?`<div class="stack">${thread('out')}${thread('in')}</div>`:L("<div class=\"card\">Чат стане доступним після жеребкування.</div>","<div class=\"card\">Chat will be available after the draw.</div>")):renderNotes()}</div>${emailPreview(false)}${participantParticipation()}</div>`}
 function recoveryScreen(){return header(L("Відновити доступ","Restore access"),L("Введи пошту, яку використовував для гри.","Enter the email you used for the game."))+`${L("<div class=\"stack cabinet\"><form class=\"card\" onsubmit=\"requestRecoveryEmail(event)\"><h3>Відновлення за електронною поштою</h3>","<div class=\"stack cabinet\"><form class=\"card\" onsubmit=\"requestRecoveryEmail(event)\"><h3>Recover via email</h3>")}${field('recoveryEmail',L("Електронна пошта","Email"),'name@example.com','','email','required maxlength="254" autocomplete="email"')}${L("<button class=\"btn full\" type=\"submit\">Надіслати посилання</button>","<button class=\"btn full\" type=\"submit\">Send link</button>")}${emailRecoverySent?L("<div class=\"notice\">Перевір пошту й папку «Спам». Якщо доступних ігор і заявок немає, у листі буде кнопка «Створити гру». Посилання для входу діє 30 хвилин.</div>","<div class=\"notice\">Check your inbox and spam folder. If you have no available games or pending requests, the email will include a “Create a game” button. Sign-in links are valid for 30 minutes.</div>"):''}${L("</form><details class=\"card legacy-recovery\"><summary>Маю старий код відновлення</summary><form onsubmit=\"recover(event)\"><p class=\"muted\">Для учасників попередніх ігор, які зберегли код відновлення.</p>","</form><details class=\"card legacy-recovery\"><summary>I have an old recovery code</summary><form onsubmit=\"recover(event)\"><p class=\"muted\">For participants of previous games who saved a recovery code.</p>")}${field('recovery',L("Код відновлення","Recovery code"),'K7MP-4XRT','','text','required maxlength="20" autocomplete="off" spellcheck="false"')}${L("<button class=\"btn full\">Відновити доступ</button></form></details></div>","<button class=\"btn full\">Restore access</button></form></details></div>")}`}
