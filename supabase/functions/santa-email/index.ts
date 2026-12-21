@@ -183,7 +183,6 @@ Deno.serve(async (req: Request) => {
         const createLink=`${SITE}/?lang=${lang}#create`;
         const title=tr('Мої ігри','My games');
         const message=tr('Зараз у тебе немає доступних ігор, пов’язаних із цією адресою.','There are currently no games available for this email address.');
-        const prompt=tr('Хочеш організувати обмін подарунками?','Want to organize a gift exchange?');
         const button=tr('Створити гру','Create a game');
         const note=tr('Якщо це не твій запит, просто проігноруй лист.','If you didn’t request this email, you can ignore it.');
         try {
@@ -191,8 +190,8 @@ Deno.serve(async (req: Request) => {
             method:'POST',headers:{Authorization:`Bearer ${resend}`,'Content-Type':'application/json','Idempotency-Key':`santa-empty/${t}`},
             body:JSON.stringify({from:'WowNewton <hello@wownewton.com>',to:[email],
               subject:tr('Таємний Санта — Мої ігри','Secret Santa — My games'),
-              text:`${message}\n\n${prompt}\n${button}: ${createLink}\n\n${note}\nWowNewton`,
-              html:`<div style="font-family:Arial,sans-serif;color:#293648;max-width:480px;margin:auto"><h2 style="color:#384F73">${title} 🎅</h2><p>${message}</p><p>${prompt}</p><p><a href="${createLink}" style="display:inline-block;background:#384F73;color:white;padding:12px 20px;border-radius:8px;text-decoration:none">${button}</a></p><p style="font-size:13px;color:#66748A;line-height:1.5">${note}</p><p>WowNewton</p></div>`}),
+              text:`${message}\n\n${button}: ${createLink}\n\n${note}\nWowNewton`,
+              html:`<div style="font-family:Arial,sans-serif;color:#293648;max-width:480px;margin:auto"><h2 style="color:#384F73">${title} 🎅</h2><p>${message}</p><p><a href="${createLink}" style="display:inline-block;background:#384F73;color:white;padding:12px 20px;border-radius:8px;text-decoration:none">${button}</a></p><p style="font-size:13px;color:#66748A;line-height:1.5">${note}</p><p>WowNewton</p></div>`}),
             signal:AbortSignal.timeout(15000),
           });
           if(!sent.ok)console.error('My games notice rejected',sent.status);
