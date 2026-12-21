@@ -171,6 +171,33 @@ Deno.serve(async (req: Request) => {
         if(outcome==='failed')break;
         await new Promise(resolve=>setTimeout(resolve,600));
       }
+      // Manual deletion notices have no live game or credentials. Never expose
+      // recipient details to the organizer or to the other participants.
+      const deadline=Date.now()+20000;
+      for(let i=0;i<5 && Date.now()<deadline;i++){
+        try {
+          const item=await rpc('santa_claim_deleted_game_notice',{});
+          if(!item?.id)break;
+          const en=item.language==='en';
+          const game=String(item.game).replace(/[\u0000-\u001f\u007f\u202a-\u202e\u2066-\u2069]/g,' ').trim()
+            .replace(/(?:https?:\/\/|www\.)\S+|\S+[@.]\S+\.\S+|\b[\w-]+\.[a-z]{2,}\b\S*/gi,'…');
+          const date=new Intl.DateTimeFormat(en?'en-GB':'uk-UA',{timeZone:'UTC',dateStyle:'long'}).format(new Date(item.gift_date));
+          const subject=en?'Secret Santa — Game deleted':'Таємний Санта — Гру видалено';
+          const message=en?`The organizer deleted the game “${game}” scheduled for ${date}.`:`Організатор видалив гру «${game}». Обмін подарунками був запланований на ${date}.`;
+          const note=en?'Links to this game no longer work.':'Посилання на цю гру більше не діють.';
+          const safe=message.replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;');
+          const response=await fetch('https://api.resend.com/emails',{
+            method:'POST',headers:{Authorization:`Bearer ${resend}`,'Content-Type':'application/json','Idempotency-Key':`santa-deleted/${item.id}`},
+            body:JSON.stringify({from:'WowNewton <hello@wownewton.com>',to:[item.email],subject,
+              text:`${message}\n\n${note}\n\nWowNewton`,
+              html:`<div style="font-family:Arial,sans-serif;color:#293648;max-width:480px;margin:auto"><p>${safe}</p><p>${note}</p><p>WowNewton</p></div>`}),
+            signal:AbortSignal.timeout(10000)
+          });
+          if(!response.ok){failed++;if(response.status===429||response.status>=500)break;}
+          else {await rpc('santa_finish_deleted_game_notice',{p_id:item.id});sent++;}
+          await new Promise(resolve=>setTimeout(resolve,600));
+        } catch {failed++;break;}
+      }
       return reply({success:true,sent,failed,skipped});
     }
     if (data.action === 'recover_request') {
